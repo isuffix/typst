@@ -11,7 +11,7 @@ use palette::{
 };
 use typst_syntax::{Span, Spanned};
 
-use crate::diag::{At, HintedStrResult, SourceResult, StrResult, bail, warning};
+use crate::diag::{At, HintedStrResult, SourceResult, StrResult, bail};
 use crate::engine::Engine;
 use crate::foundations::{
     Args, Array, Func, IntoValue, Module, Repr, Scope, Smart, Str, Value, array, cast,
@@ -787,8 +787,6 @@ impl Color {
         ///   *Typst*
         /// ]
         /// ```
-        ///
-        /// Passing a hex color with a leading hash is deprecated.
         #[external]
         hex: Str,
         /// Alternatively: The color to convert to RGB(a).
@@ -798,12 +796,14 @@ impl Color {
         color: Color,
     ) -> SourceResult<Color> {
         Ok(if let Some(string) = args.find::<Spanned<Str>>()? {
-            if let Some(hex) = string.v.strip_prefix('#') {
-                engine.sink.warn(warning!(
+            if engine.route.preferred_version().string_interpolation()
+                && let Some(hex) = string.v.strip_prefix('#')
+            {
+                bail!(
                     string.span,
-                    "passing hex colors with hashes is deprecated"
-                ));
-                Self::from_str(hex).at(string.span)?
+                    "passing hex codes with a leading hash is no longer supported";
+                    hint: "pass `{}` instead", hex.repr();
+                );
             } else {
                 Self::from_str(&string.v).at(string.span)?
             }
@@ -2732,7 +2732,7 @@ impl SpotColorant {
         /// with your production printing experts.
         ///
         /// If this value is `{"all"}` and your print will involve multiple
-        /// #link("https://en.wikipedia.org/wiki/Offset_printing#Plates")[color plates],
+        /// #link("https://en.wikipedia.org/wiki/Offset_printing\#Plates")[color plates],
         /// use of this colorant will result in the specified tint being applied
         /// equally to all plates. If you choose `{none}`, no colorant will be
         /// applied when using this color. This special value is often used to

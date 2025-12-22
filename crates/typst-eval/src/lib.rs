@@ -31,7 +31,10 @@ use typst_library::introspection::{EmptyIntrospector, Introspector};
 use typst_library::math::EquationElem;
 use typst_library::routines::SpanMode;
 use typst_library::{Library, World};
-use typst_syntax::{Source, Span, SyntaxMode, ast, parse, parse_code, parse_math};
+use typst_syntax::{
+    PreferredCompilerVersion, Source, Span, SyntaxMode, ast, parse, parse_code,
+    parse_math,
+};
 use typst_utils::{LazyHash, Protected};
 
 /// Evaluate a source file and return the resulting module.
@@ -113,10 +116,23 @@ pub fn eval_string(
     mode: SyntaxMode,
     scope: Scope,
 ) -> SourceResult<Value> {
+    let preferred_version = match spans {
+        SpanMode::Uniform(span) => match span.id() {
+            Some(id) => match world.preferred_version(id.root()) {
+                Ok(options) => options,
+                Err(error) => bail!(span, "{error}"),
+            },
+            None => PreferredCompilerVersion::default(),
+        },
+        SpanMode::Mapped { id, .. } => {
+            world.preferred_version(id.root()).unwrap_or_default()
+        }
+    };
+
     let mut root = match mode {
-        SyntaxMode::Code => parse_code(string),
-        SyntaxMode::Markup => parse(string),
-        SyntaxMode::Math => parse_math(string),
+        SyntaxMode::Code => parse_code(string, preferred_version),
+        SyntaxMode::Markup => parse(string, preferred_version),
+        SyntaxMode::Math => parse_math(string, preferred_version),
     };
 
     match spans {

@@ -16,6 +16,9 @@ use crate::{ParseMode, SyntaxKind, SyntaxNode};
 pub(super) struct Lexer<'s> {
     /// The scanner: contains the underlying string and location as a "cursor".
     s: Scanner<'s>,
+    /// Whether the string interpolation sub tokens are emitted instead of
+    /// string literals.
+    string_interpolation: bool,
     /// An error plus hints for the current token being produced. This is always
     /// `None` between calls to [`Lexer::next`].
     error: Option<(EcoString, EcoVec<EcoString>)>,
@@ -23,8 +26,12 @@ pub(super) struct Lexer<'s> {
 
 impl<'s> Lexer<'s> {
     /// Create a new lexer with the given mode.
-    pub fn new(text: &'s str) -> Self {
-        Self { s: Scanner::new(text), error: None }
+    pub fn new(text: &'s str, string_interpolation: bool) -> Self {
+        Self {
+            s: Scanner::new(text),
+            error: None,
+            string_interpolation,
+        }
     }
 
     /// The index in the string at which the last token ends and next token
@@ -176,8 +183,15 @@ impl Lexer<'_> {
         match c {
             '\\' => self.backslash(true),
             '"' => SyntaxKind::StrQuote,
+            '#' if self.string_interpolation => SyntaxKind::Hash,
             _ => {
-                self.s.eat_while(|c: char| !matches!(c, '\\' | '"'));
+                if self.string_interpolation {
+                    self.s.eat_while(|c: char| {
+                        !matches!(c, '\\' | '"' | '#') && !is_newline(c)
+                    });
+                } else {
+                    self.s.eat_while(|c: char| !matches!(c, '\\' | '"'));
+                }
                 SyntaxKind::StrText
             }
         }

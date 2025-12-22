@@ -6,34 +6,36 @@ use rustc_hash::{FxHashMap, FxHashSet};
 use typst_utils::defer;
 
 use crate::set::{SyntaxSet, syntax_set};
-use crate::{Lexer, ParseMode, SyntaxKind, SyntaxNode, ast, set};
+use crate::{
+    Lexer, ParseMode, PreferredCompilerVersion, SyntaxKind, SyntaxNode, ast, set,
+};
 
 // Picked by gut feeling.
 const MAX_DEPTH: u32 = 256;
 
 /// Parses a source file as top-level markup.
-pub fn parse(text: &str) -> SyntaxNode {
+pub fn parse(text: &str, preferred_version: PreferredCompilerVersion) -> SyntaxNode {
     #[cfg(feature = "timing")]
     let _scope = typst_timing::TimingScope::new("parse");
-    let mut p = Parser::new(text, 0, ParseMode::Markup);
+    let mut p = Parser::new(text, 0, ParseMode::Markup, preferred_version);
     markup_exprs(&mut p, true, syntax_set!(End));
     p.finish_into(SyntaxKind::Markup)
 }
 
 /// Parses top-level code.
-pub fn parse_code(text: &str) -> SyntaxNode {
+pub fn parse_code(text: &str, preferred_version: PreferredCompilerVersion) -> SyntaxNode {
     #[cfg(feature = "timing")]
     let _scope = typst_timing::TimingScope::new("parse code");
-    let mut p = Parser::new(text, 0, ParseMode::Code);
+    let mut p = Parser::new(text, 0, ParseMode::Code, preferred_version);
     code_exprs(&mut p, syntax_set!(End));
     p.finish_into(SyntaxKind::Code)
 }
 
 /// Parses top-level math.
-pub fn parse_math(text: &str) -> SyntaxNode {
+pub fn parse_math(text: &str, preferred_version: PreferredCompilerVersion) -> SyntaxNode {
     #[cfg(feature = "timing")]
     let _scope = typst_timing::TimingScope::new("parse math");
-    let mut p = Parser::new(text, 0, ParseMode::Math);
+    let mut p = Parser::new(text, 0, ParseMode::Math, preferred_version);
     math_exprs(&mut p, syntax_set!(End));
     p.finish_into(SyntaxKind::Math)
 }
@@ -65,12 +67,13 @@ fn markup_exprs(p: &mut Parser, mut at_start: bool, stop_set: SyntaxSet) {
 /// Reparses a subsection of markup incrementally.
 pub(super) fn reparse_markup(
     text: &str,
+    preferred_version: PreferredCompilerVersion,
     range: Range<usize>,
     at_start: &mut bool,
     nesting: &mut usize,
     top_level: bool,
 ) -> Option<Vec<SyntaxNode>> {
-    let mut p = Parser::new(text, range.start, ParseMode::Markup);
+    let mut p = Parser::new(text, range.start, ParseMode::Markup, preferred_version);
     *at_start |= p.had_newline();
     while !p.end() && p.current_start() < range.end {
         // If not top-level and at a new RightBracket, stop the reparse.
@@ -243,7 +246,11 @@ fn string_parts(p: &mut Parser) {
         match p.current() {
             SyntaxKind::StrText => p.eat(),
             SyntaxKind::StrEscape => p.eat(),
-            SyntaxKind::Hash => embedded_code_expr(p),
+            SyntaxKind::Hash => {
+                let m = p.marker();
+                embedded_code_expr(p);
+                p.wrap(m, SyntaxKind::Code);
+            }
             _ => unreachable!(),
         }
     }
@@ -583,7 +590,7 @@ fn code_exprs(p: &mut Parser, stop_set: SyntaxSet) {
     }
 }
 
-/// Parses an atomic code expression embedded in markup or math.
+/// Parses an atomic code expression embedded in markup, a string literal or math.
 fn embedded_code_expr(p: &mut Parser) {
     p.enter_modes(ParseMode::Code, AtNewline::Stop, |p| {
         p.assert(SyntaxKind::Hash);
@@ -754,8 +761,12 @@ fn code_primary(p: &mut Parser, atomic: bool) {
 
 /// Reparses a full content or code block. This only succeeds if the new block
 /// contains balanced delimiters.
-pub(super) fn reparse_block(text: &str, range: Range<usize>) -> Option<SyntaxNode> {
-    let mut p = Parser::new(text, range.start, ParseMode::Code);
+pub(super) fn reparse_block(
+    text: &str,
+    range: Range<usize>,
+    preferred_version: PreferredCompilerVersion,
+) -> Option<SyntaxNode> {
+    let mut p = Parser::new(text, range.start, ParseMode::Code, preferred_version);
     assert!(p.at(SyntaxKind::LeftBracket) || p.at(SyntaxKind::LeftBrace));
     block(&mut p);
     (p.balanced && p.prev_end() == range.end)
@@ -1180,7 +1191,7 @@ fn array_or_dict_item(p: &mut Parser, state: &mut GroupState) {
 
         if let Some(key) = match node.cast::<ast::Expr>() {
             Some(ast::Expr::Ident(ident)) => Some(ident.get().clone()),
-            Some(ast::Expr::Str(s)) => Some(s.get()),
+            Some(ast::Expr::Str(s)) => s.get_bare(),
             _ => None,
         } && !state.seen.insert(key.clone())
         {
@@ -1633,8 +1644,13 @@ impl IndexMut<Marker> for Parser<'_> {
 /// Creating/Consuming the parser and getting info about the current token.
 impl<'s> Parser<'s> {
     /// Create a new parser starting from the given text offset and syntax mode.
-    fn new(text: &'s str, offset: usize, mode: ParseMode) -> Self {
-        let mut lexer = Lexer::new(text);
+    fn new(
+        text: &'s str,
+        offset: usize,
+        mode: ParseMode,
+        preferred_version: PreferredCompilerVersion,
+    ) -> Self {
+        let mut lexer = Lexer::new(text, preferred_version.string_interpolation());
         lexer.jump(offset);
         let nl_mode = AtNewline::Continue;
         let mut nodes = vec![];

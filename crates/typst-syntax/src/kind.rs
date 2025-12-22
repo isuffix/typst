@@ -258,7 +258,7 @@ pub enum SyntaxKind {
     Str,
     /// Plain string text without escapes or interpolations.
     StrText,
-    /// An escape sequence: `\n`, `\r`, `\u{1F5FA}`.
+    /// A string escape sequence: `\n`, `\#`, `\u{1F5FA}`.
     StrEscape,
     /// The delimiter of quoted string: `"`.
     StrQuote,
@@ -702,7 +702,7 @@ impl SyntaxKind {
             Self::LeftParen => Parent,    // code: part | math: MathArgs/MathDelimited
             Self::RightParen => Parent,   // code: part | math: MathArgs/MathDelimited
             Self::Comma => Parent,        // code: part | math: MathArgs
-            Self::Semicolon => Parent,    // code: CodeBlock | math/markup: after embedded
+            Self::Semicolon => Parent,    // code: CodeBlock/Code | math/markup: after embedded
             Self::Colon => Parent,        // code: part | math: Named | markup: TermItem
             Self::Star => Parent,         // code: Binary/ModuleImport | markup: Strong
             Self::Underscore => Parent,   // code: part | math: MathAttach | markup: Emph
@@ -749,7 +749,7 @@ impl SyntaxKind {
             Self::Include => Known(Code),
             Self::As => Known(Code),
 
-            Self::Code => Known(Code),
+            Self::Code => Parent, // code: CodeBlock | string: Str
             Self::Ident => Embeddable, // code: expr/part | math: Named
             Self::Bool => Known(Code),
             Self::Int => Known(Code),
@@ -797,6 +797,8 @@ impl SyntaxKind {
 
 #[cfg(test)]
 mod test {
+    use crate::package::PreferredCompilerVersion;
+
     use super::*;
     use crate::{FileId, LinkedNode, Side, Source};
 
@@ -806,7 +808,12 @@ mod test {
         cursors: impl IntoIterator<Item = usize>,
         expected: Option<ParseMode>,
     ) {
-        let source = Source::new(FileId::new_for_test("test_mode"), text);
+        // TODO(tinger): Test with string interpolation
+        let source = Source::new(
+            FileId::new_for_test("test_mode"),
+            text,
+            PreferredCompilerVersion::default(),
+        );
         let root = LinkedNode::new(source.root());
         for cursor in cursors {
             let leaf = root.leaf_at(cursor, Side::After).unwrap();
@@ -876,8 +883,13 @@ mod test {
         test_mode("#\"\"", [1], Some(String)); // Opening quote is string
         test_mode("#\"\"", [2], Some(Code)); // Closing quote is parent
         test_mode("#\"a b\"", [1, 2, 3, 4], Some(String));
-        test_mode("#\"#x\"", [3], Some(String)); // After interpolation string
+        test_mode("#\"#x\"", [2, 3], Some(Code)); // Interpolation can be continued
+        // TODO: Broken when following a semicolon since the parent chain goes
+        // `Semicolon` to `Code` to `Str`.
         test_mode("#\"#x;\"", [4], Some(String)); // After semicolon is string
+        test_mode("#\"a#x.b()c\"", [1, 2], Some(String));
+        test_mode("#\"a#x.b()c\"", [3, 4, 5, 6, 7, 8], Some(Code));
+        test_mode("#\"a#x.b()c\"", [9], Some(String)); // Text after it
 
         // Math
         test_mode("$$", [0], Some(Math)); // Opening dollar is math

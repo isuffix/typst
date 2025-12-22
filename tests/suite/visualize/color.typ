@@ -5,8 +5,9 @@
 #test-repr(rgb(0%, 30.2%, 70.2%), rgb("004db3"))
 
 // Compat with hash version.
-// Warning: 6-12 passing hex colors with hashes is deprecated
-#rgb("#fff")
+// Error: 6-13 passing hex codes with a leading hash is no longer supported
+// Hint: 6-13 pass `"fff"` instead
+#rgb("\#fff")
 
 // Alpha channel.
 #test(rgb(255, 0, 0, 50%), rgb("ff000080"))
@@ -38,7 +39,6 @@
 // Mix in hue-based space.
 #test(rgb(color.mix(red, blue, space: color.hsl)), rgb("c408ff"))
 #test(rgb(color.mix((red, 50%), (blue, 100%), space: color.hsl)), rgb("5100f8"))
-// Error: 6-51 cannot mix more than two colors in a hue-based space
 #rgb(color.mix(red, blue, white, space: color.hsl))
 
 --- color-conversion eval ---
