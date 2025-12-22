@@ -40,7 +40,9 @@ pub use self::span::{
 use self::lexer::Lexer;
 use self::parser::{reparse_block, reparse_markup};
 
-/// The syntax mode of a portion of Typst code.
+/// A syntax mode of Typst which can be evaluated.
+///
+/// The root of a syntax tree can only be one of these three modes.
 #[derive(Debug, Copy, Clone, Eq, PartialEq, Hash)]
 pub enum SyntaxMode {
     /// Text and markup, as in the top level.
@@ -49,4 +51,37 @@ pub enum SyntaxMode {
     Math,
     /// Keywords, literals and operators, as after hashes.
     Code,
+}
+
+/// A mode of parsing/lexing a portion of Typst code.
+#[derive(Debug, Copy, Clone, Eq, PartialEq, Hash)]
+pub enum ParseMode {
+    /// Text and markup, as in the top level.
+    Markup,
+    /// Math atoms, operators, etc., as in equations.
+    Math,
+    /// Keywords, literals and operators, as after hashes.
+    Code,
+}
+
+impl From<SyntaxMode> for ParseMode {
+    fn from(value: SyntaxMode) -> Self {
+        match value {
+            SyntaxMode::Markup => Self::Markup,
+            SyntaxMode::Math => Self::Math,
+            SyntaxMode::Code => Self::Code,
+        }
+    }
+}
+
+impl TryFrom<ParseMode> for SyntaxMode {
+    type Error = ();
+
+    fn try_from(value: ParseMode) -> Result<Self, Self::Error> {
+        match value {
+            ParseMode::Markup => Ok(Self::Markup),
+            ParseMode::Math => Ok(Self::Math),
+            ParseMode::Code => Ok(Self::Code),
+        }
+    }
 }

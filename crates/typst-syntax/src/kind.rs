@@ -1,4 +1,4 @@
-use crate::SyntaxMode;
+use crate::ParseMode;
 
 /// A syntactical building block of a Typst file.
 ///
@@ -573,7 +573,7 @@ impl SyntaxKind {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum ModeAfter {
     /// The mode is known!
-    Known(SyntaxMode),
+    Known(ParseMode),
     /// The syntax mode after this kind is based on its parent.
     Parent,
     /// We treat comments and the bodies of raw text as not producing any syntax
@@ -611,7 +611,7 @@ impl SyntaxKind {
     /// The high-level interface for this is [`crate::LinkedNode::mode_after`].
     pub(crate) fn mode_after(self) -> ModeAfter {
         use ModeAfter::*;
-        use SyntaxMode::{Code, Markup, Math};
+        use ParseMode::{Code, Markup, Math};
 
         // For the kinds which are not `Known`, the possible modes are listed in
         // a comment with the parent kinds that can cause that mode, although
@@ -781,7 +781,7 @@ mod test {
     fn test_mode(
         text: &str,
         cursors: impl IntoIterator<Item = usize>,
-        expected: Option<SyntaxMode>,
+        expected: Option<ParseMode>,
     ) {
         let source = Source::new(FileId::new_for_test("test_mode"), text);
         let root = LinkedNode::new(source.root());
@@ -794,7 +794,7 @@ mod test {
 
     #[test]
     fn test_mode_after() {
-        use SyntaxMode::{Code, Markup, Math};
+        use ParseMode::{Code, Markup, Math};
 
         // Trivia
         test_mode("#! typ", [0, 1, 2, 3], None);

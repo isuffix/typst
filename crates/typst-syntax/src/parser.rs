@@ -6,7 +6,7 @@ use rustc_hash::{FxHashMap, FxHashSet};
 use typst_utils::defer;
 
 use crate::set::{SyntaxSet, syntax_set};
-use crate::{Lexer, SyntaxKind, SyntaxMode, SyntaxNode, ast, set};
+use crate::{Lexer, ParseMode, SyntaxKind, SyntaxNode, ast, set};
 
 // Picked by gut feeling.
 const MAX_DEPTH: u32 = 256;
@@ -15,7 +15,7 @@ const MAX_DEPTH: u32 = 256;
 pub fn parse(text: &str) -> SyntaxNode {
     #[cfg(feature = "timing")]
     let _scope = typst_timing::TimingScope::new("parse");
-    let mut p = Parser::new(text, 0, SyntaxMode::Markup);
+    let mut p = Parser::new(text, 0, ParseMode::Markup);
     markup_exprs(&mut p, true, syntax_set!(End));
     p.finish_into(SyntaxKind::Markup)
 }
@@ -24,7 +24,7 @@ pub fn parse(text: &str) -> SyntaxNode {
 pub fn parse_code(text: &str) -> SyntaxNode {
     #[cfg(feature = "timing")]
     let _scope = typst_timing::TimingScope::new("parse code");
-    let mut p = Parser::new(text, 0, SyntaxMode::Code);
+    let mut p = Parser::new(text, 0, ParseMode::Code);
     code_exprs(&mut p, syntax_set!(End));
     p.finish_into(SyntaxKind::Code)
 }
@@ -33,7 +33,7 @@ pub fn parse_code(text: &str) -> SyntaxNode {
 pub fn parse_math(text: &str) -> SyntaxNode {
     #[cfg(feature = "timing")]
     let _scope = typst_timing::TimingScope::new("parse math");
-    let mut p = Parser::new(text, 0, SyntaxMode::Math);
+    let mut p = Parser::new(text, 0, ParseMode::Math);
     math_exprs(&mut p, syntax_set!(End));
     p.finish_into(SyntaxKind::Math)
 }
@@ -70,7 +70,7 @@ pub(super) fn reparse_markup(
     nesting: &mut usize,
     top_level: bool,
 ) -> Option<Vec<SyntaxNode>> {
-    let mut p = Parser::new(text, range.start, SyntaxMode::Markup);
+    let mut p = Parser::new(text, range.start, ParseMode::Markup);
     *at_start |= p.had_newline();
     while !p.end() && p.current_start() < range.end {
         // If not top-level and at a new RightBracket, stop the reparse.
@@ -226,7 +226,7 @@ fn reference(p: &mut Parser) {
 /// Parses a mathematical equation: `$x$`, `$ x^2 $`.
 fn equation(p: &mut Parser) {
     let m = p.marker();
-    p.enter_modes(SyntaxMode::Math, AtNewline::Continue, |p| {
+    p.enter_modes(ParseMode::Math, AtNewline::Continue, |p| {
         p.assert(SyntaxKind::Dollar);
         math(p, syntax_set!(Dollar, End));
         p.expect_closing_delimiter(m, SyntaxKind::Dollar);
@@ -558,7 +558,7 @@ fn code_exprs(p: &mut Parser, stop_set: SyntaxSet) {
 
 /// Parses an atomic code expression embedded in markup or math.
 fn embedded_code_expr(p: &mut Parser) {
-    p.enter_modes(SyntaxMode::Code, AtNewline::Stop, |p| {
+    p.enter_modes(ParseMode::Code, AtNewline::Stop, |p| {
         p.assert(SyntaxKind::Hash);
         if p.had_trivia() || p.end() {
             p.expected("expression");
@@ -728,7 +728,7 @@ fn code_primary(p: &mut Parser, atomic: bool) {
 /// Reparses a full content or code block. This only succeeds if the new block
 /// contains balanced delimiters.
 pub(super) fn reparse_block(text: &str, range: Range<usize>) -> Option<SyntaxNode> {
-    let mut p = Parser::new(text, range.start, SyntaxMode::Code);
+    let mut p = Parser::new(text, range.start, ParseMode::Code);
     assert!(p.at(SyntaxKind::LeftBracket) || p.at(SyntaxKind::LeftBrace));
     block(&mut p);
     (p.balanced && p.prev_end() == range.end)
@@ -747,7 +747,7 @@ fn block(p: &mut Parser) {
 /// Parses a code block: `{ let x = 1; x + 2 }`.
 fn code_block(p: &mut Parser) {
     let m = p.marker();
-    p.enter_modes(SyntaxMode::Code, AtNewline::Continue, |p| {
+    p.enter_modes(ParseMode::Code, AtNewline::Continue, |p| {
         p.assert(SyntaxKind::LeftBrace);
         code(p, syntax_set!(RightBrace, RightBracket, RightParen, End));
         p.expect_closing_delimiter(m, SyntaxKind::RightBrace);
@@ -758,7 +758,7 @@ fn code_block(p: &mut Parser) {
 /// Parses a content block: `[*Hi* there!]`.
 fn content_block(p: &mut Parser) {
     let m = p.marker();
-    p.enter_modes(SyntaxMode::Markup, AtNewline::Continue, |p| {
+    p.enter_modes(ParseMode::Markup, AtNewline::Continue, |p| {
         p.assert(SyntaxKind::LeftBracket);
         markup(p, true, true, syntax_set!(RightBracket, End));
         p.expect_closing_delimiter(m, SyntaxKind::RightBracket);
@@ -1598,7 +1598,7 @@ impl IndexMut<Marker> for Parser<'_> {
 /// Creating/Consuming the parser and getting info about the current token.
 impl<'s> Parser<'s> {
     /// Create a new parser starting from the given text offset and syntax mode.
-    fn new(text: &'s str, offset: usize, mode: SyntaxMode) -> Self {
+    fn new(text: &'s str, offset: usize, mode: ParseMode) -> Self {
         let mut lexer = Lexer::new(text, mode);
         lexer.jump(offset);
         let nl_mode = AtNewline::Continue;
@@ -1790,7 +1790,7 @@ impl<'s> Parser<'s> {
     /// This function effectively repurposes the call stack as a stack of modes.
     fn enter_modes(
         &mut self,
-        mode: SyntaxMode,
+        mode: ParseMode,
         stop: AtNewline,
         func: impl FnOnce(&mut Parser<'s>),
     ) {
@@ -1850,8 +1850,7 @@ impl<'s> Parser<'s> {
         }
 
         let newline = if space_with_newline || parbreak {
-            let column =
-                (lexer.mode() == SyntaxMode::Markup).then(|| lexer.column(start));
+            let column = (lexer.mode() == ParseMode::Markup).then(|| lexer.column(start));
             let newline = Newline { column, parbreak };
             if nl_mode.stop_at(newline, kind) {
                 // Insert a temporary `SyntaxKind::End` to halt the parser.
@@ -1898,7 +1897,7 @@ struct Checkpoint {
 #[derive(Clone)]
 struct PartialState {
     cursor: usize,
-    lex_mode: SyntaxMode,
+    lex_mode: ParseMode,
     token: Token,
 }
 

@@ -7,7 +7,7 @@ use indexmap::IndexMap;
 use typst::engine::{Engine, Route, Sink, Traced};
 use typst::foundations::{Scope, SilentBindingGuard, Value};
 use typst::introspection::EmptyIntrospector;
-use typst::syntax::{LinkedNode, SyntaxMode};
+use typst::syntax::{LinkedNode, ParseMode};
 use typst::text::{
     AxisValue, FontAxis, FontFlags, FontInfo, FontStretch, FontStyle, FontWeight,
     StandardAxes,
@@ -174,7 +174,7 @@ impl<T> Default for MetricRange<T> {
 /// The global definitions at the given node.
 pub fn globals<'a>(world: &'a dyn IdeWorld, leaf: &LinkedNode) -> &'a Scope {
     let library = world.library();
-    if leaf.mode_after() == Some(SyntaxMode::Math) {
+    if leaf.mode_after() == Some(ParseMode::Math) {
         library.math.scope()
     } else {
         library.global.scope()

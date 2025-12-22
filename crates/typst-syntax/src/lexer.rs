@@ -9,7 +9,7 @@ use unicode_segmentation::UnicodeSegmentation;
 use unscanny::Scanner;
 
 use crate::ast::NonDecimalBase;
-use crate::{SyntaxKind, SyntaxMode, SyntaxNode};
+use crate::{ParseMode, SyntaxKind, SyntaxNode};
 
 /// An iterator over a source code string which returns tokens.
 #[derive(Clone)]
@@ -18,7 +18,7 @@ pub(super) struct Lexer<'s> {
     s: Scanner<'s>,
     /// The mode the lexer is in. This determines which kinds of tokens it
     /// produces.
-    mode: SyntaxMode,
+    mode: ParseMode,
     /// An error plus hints for the current token being produced. This is always
     /// `None` between calls to [`Lexer::next`].
     error: Option<(EcoString, EcoVec<EcoString>)>,
@@ -26,17 +26,17 @@ pub(super) struct Lexer<'s> {
 
 impl<'s> Lexer<'s> {
     /// Create a new lexer with the given mode.
-    pub fn new(text: &'s str, mode: SyntaxMode) -> Self {
+    pub fn new(text: &'s str, mode: ParseMode) -> Self {
         Self { s: Scanner::new(text), mode, error: None }
     }
 
     /// Get the current lexing mode.
-    pub fn mode(&self) -> SyntaxMode {
+    pub fn mode(&self) -> ParseMode {
         self.mode
     }
 
     /// Change the lexing mode.
-    pub fn set_mode(&mut self, mode: SyntaxMode) {
+    pub fn set_mode(&mut self, mode: ParseMode) {
         self.mode = mode;
     }
 
@@ -96,14 +96,14 @@ impl Lexer<'_> {
                 );
                 error
             }
-            Some('`') if self.mode != SyntaxMode::Math => return self.raw(),
+            Some('`') if self.mode != ParseMode::Math => return self.raw(),
             Some(c) => match self.mode {
-                SyntaxMode::Markup => self.markup(start, c),
-                SyntaxMode::Math => match self.math(start, c) {
+                ParseMode::Markup => self.markup(start, c),
+                ParseMode::Math => match self.math(start, c) {
                     (kind, None) => kind,
                     (kind, Some(node)) => return (kind, node),
                 },
-                SyntaxMode::Code => self.code(start, c),
+                ParseMode::Code => self.code(start, c),
             },
 
             None => SyntaxKind::End,
@@ -126,7 +126,7 @@ impl Lexer<'_> {
             _ => count_newlines(self.s.from(start)),
         };
 
-        if self.mode == SyntaxMode::Markup && newlines >= 2 {
+        if self.mode == ParseMode::Markup && newlines >= 2 {
             SyntaxKind::Parbreak
         } else if newlines > 0 {
             SyntaxKind::SpaceWithNewline
@@ -1140,9 +1140,9 @@ impl ScannerExt for Scanner<'_> {
 /// Whether a character will become a space token, either
 /// [`SyntaxKind::SpaceNoNewline`] or [`SyntaxKind::SpaceWithNewline`].
 #[inline]
-fn is_space(character: char, mode: SyntaxMode) -> bool {
+fn is_space(character: char, mode: ParseMode) -> bool {
     match mode {
-        SyntaxMode::Markup => matches!(character, ' ' | '\t') || is_newline(character),
+        ParseMode::Markup => matches!(character, ' ' | '\t') || is_newline(character),
         _ => character.is_whitespace(),
     }
 }

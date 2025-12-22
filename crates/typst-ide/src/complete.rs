@@ -12,7 +12,7 @@ use typst::foundations::{
 use typst::layout::{Alignment, Dir};
 use typst::syntax::ast::AstNode;
 use typst::syntax::{
-    LinkedNode, Side, Source, SyntaxKind, SyntaxMode, VirtualPath, ast, is_id_continue,
+    LinkedNode, ParseMode, Side, Source, SyntaxKind, VirtualPath, ast, is_id_continue,
     is_id_start, is_ident,
 };
 use typst::text::{FontFlags, RawElem};
@@ -62,9 +62,9 @@ pub fn autocomplete(
         || complete_params(&mut ctx)
         // Only attempt the general completions after the more specific ones.
         || match mode {
-            SyntaxMode::Markup => complete_markup(&mut ctx),
-            SyntaxMode::Math => complete_math(&mut ctx),
-            SyntaxMode::Code => complete_code(&mut ctx),
+            ParseMode::Markup => complete_markup(&mut ctx),
+            ParseMode::Math => complete_math(&mut ctx),
+            ParseMode::Code => complete_code(&mut ctx),
         };
 
     Some((ctx.from, ctx.completions))
@@ -632,7 +632,7 @@ fn path_completion(func: &Func, param: &ParamInfo) -> Option<&'static [&'static 
 
 /// Complete in markup mode.
 fn complete_markup(ctx: &mut CompletionContext) -> bool {
-    debug_assert_eq!(ctx.leaf.mode_after(), Some(SyntaxMode::Markup));
+    debug_assert_eq!(ctx.leaf.mode_after(), Some(ParseMode::Markup));
 
     // Start of a reference: "@|".
     if ctx.leaf.kind() == SyntaxKind::Text && ctx.before.ends_with("@") {
@@ -795,7 +795,7 @@ fn markup_completions(ctx: &mut CompletionContext) {
 
 /// Complete in math mode.
 fn complete_math(ctx: &mut CompletionContext) -> bool {
-    debug_assert_eq!(ctx.leaf.mode_after(), Some(SyntaxMode::Math));
+    debug_assert_eq!(ctx.leaf.mode_after(), Some(ParseMode::Math));
 
     // Behind existing atom or identifier: "$a|$" or "$abc|$".
     if matches!(ctx.leaf.kind(), SyntaxKind::MathLetter | SyntaxKind::MathIdent) {
@@ -840,7 +840,7 @@ fn math_completions(ctx: &mut CompletionContext) {
 
 /// Complete in code mode.
 fn complete_code(ctx: &mut CompletionContext) -> bool {
-    debug_assert_eq!(ctx.leaf.mode_after(), Some(SyntaxMode::Code));
+    debug_assert_eq!(ctx.leaf.mode_after(), Some(ParseMode::Code));
 
     // Start of embedded code in markup or math: "[#|]", "$#|$".
     // (if not in markup or math, the kind would be an `Error`).
@@ -1308,7 +1308,7 @@ impl<'a> CompletionContext<'a> {
             && !self.after.starts_with(['(', '['])
         {
             if let Value::Func(func) = value {
-                let bracket_mode = if self.leaf.mode_after() == Some(SyntaxMode::Math) {
+                let bracket_mode = if self.leaf.mode_after() == Some(ParseMode::Math) {
                     BracketMode::RoundWithin
                 } else {
                     BracketMode::of(func)
