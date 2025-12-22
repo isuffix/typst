@@ -70,12 +70,19 @@ impl Lexer<'_> {
         debug_assert!(self.error.is_none());
         let start = self.s.cursor();
 
-        let kind = match self.s.eat() {
-            Some(c) if is_space(c, mode) => self.whitespace(mode, start, c),
-            Some('#') if start == 0 && self.s.eat_if('!') => self.shebang(),
-            Some('/') if self.s.eat_if('/') => self.line_comment(),
-            Some('/') if self.s.eat_if('*') => self.block_comment(),
-            Some('*') if self.s.eat_if('/') => {
+        let kind = match (mode, self.s.eat()) {
+            // Done!
+            (_, None) => SyntaxKind::End,
+
+            // Shebangs are only allowed at the very start of a string.
+            (_, Some('#')) if start == 0 && self.s.eat_if('!') => self.shebang(),
+
+            (ParseMode::String, Some(c)) => self.string(c),
+
+            // Comments aren't allowed inside strings.
+            (_, Some('/')) if self.s.eat_if('/') => self.line_comment(),
+            (_, Some('/')) if self.s.eat_if('*') => self.block_comment(),
+            (_, Some('*')) if self.s.eat_if('/') => {
                 let error = self.error("unexpected end of block comment");
                 self.hint(
                     "consider escaping the `*` with a backslash or \
@@ -83,17 +90,21 @@ impl Lexer<'_> {
                 );
                 error
             }
-            Some('`') if mode != ParseMode::Math => return self.raw(),
-            Some(c) => match mode {
-                ParseMode::Markup => self.markup(start, c),
-                ParseMode::Math => match self.math(start, c) {
-                    (kind, None) => kind,
-                    (kind, Some(node)) => return (kind, node),
-                },
-                ParseMode::Code => self.code(start, c),
+
+            // Whitespace is handled by math, markup, and code.
+            (_, Some(c)) if is_space(c, mode) => self.whitespace(mode, start, c),
+
+            (ParseMode::Math, Some(c)) => match self.math(start, c) {
+                (kind, None) => kind,
+                (kind, Some(node)) => return (kind, node),
             },
 
-            None => SyntaxKind::End,
+            // Note that raw comes after math.
+            (_, Some('`')) => return self.raw(),
+            (ParseMode::Raw, Some(_)) => unreachable!("handled internally to the lexer"),
+
+            (ParseMode::Markup, Some(c)) => self.markup(start, c),
+            (ParseMode::Code, Some(c)) => self.code(start, c),
         };
 
         let text = self.s.from(start);
@@ -155,6 +166,21 @@ impl Lexer<'_> {
         }
 
         SyntaxKind::BlockComment
+    }
+}
+
+/// Strings.
+impl Lexer<'_> {
+    // Lex the internal parts of a string.
+    fn string(&mut self, c: char) -> SyntaxKind {
+        match c {
+            '\\' => self.backslash(true),
+            '"' => SyntaxKind::StrQuote,
+            _ => {
+                self.s.eat_while(|c: char| !matches!(c, '\\' | '"'));
+                SyntaxKind::StrText
+            }
+        }
     }
 }
 
@@ -461,7 +487,7 @@ impl Lexer<'_> {
 impl Lexer<'_> {
     fn markup(&mut self, start: usize, c: char) -> SyntaxKind {
         match c {
-            '\\' => self.backslash(),
+            '\\' => self.backslash(false),
             'h' if self.s.eat_if("ttp://") => self.link(),
             'h' if self.s.eat_if("ttps://") => self.link(),
             '<' if self.s.at(is_id_continue) => self.label(),
@@ -496,7 +522,9 @@ impl Lexer<'_> {
         }
     }
 
-    fn backslash(&mut self) -> SyntaxKind {
+    fn backslash(&mut self, string: bool) -> SyntaxKind {
+        let escape_kind = if string { SyntaxKind::StrEscape } else { SyntaxKind::Escape };
+
         if self.s.eat_if("u{") {
             let hex = self.s.eat_while(char::is_ascii_alphanumeric);
             if !self.s.eat_if('}') {
@@ -507,14 +535,14 @@ impl Lexer<'_> {
                 return self.error(eco_format!("invalid Unicode codepoint: {hex}"));
             }
 
-            return SyntaxKind::Escape;
+            return escape_kind;
         }
 
-        if self.s.done() || self.s.at(char::is_whitespace) {
+        if !string && (self.s.done() || self.s.at(char::is_whitespace)) {
             SyntaxKind::Linebreak
         } else {
             self.s.eat();
-            SyntaxKind::Escape
+            escape_kind
         }
     }
 
@@ -638,8 +666,8 @@ impl Lexer<'_> {
 impl Lexer<'_> {
     fn math(&mut self, start: usize, c: char) -> (SyntaxKind, Option<SyntaxNode>) {
         let kind = match c {
-            '\\' => self.backslash(),
-            '"' => self.string(),
+            '\\' => self.backslash(false),
+            '"' => SyntaxKind::StrQuote,
 
             '-' if self.s.eat_if(">>") => SyntaxKind::MathShorthand,
             '-' if self.s.eat_if('>') => SyntaxKind::MathShorthand,
@@ -850,7 +878,7 @@ impl Lexer<'_> {
             '<' if self.s.at(is_id_continue) => self.label(),
             '0'..='9' => self.number(start, c),
             '.' if self.s.at(char::is_ascii_digit) => self.number(start, c),
-            '"' => self.string(),
+            '"' => SyntaxKind::StrQuote,
 
             '=' if self.s.eat_if('=') => SyntaxKind::EqEq,
             '!' if self.s.eat_if('=') => SyntaxKind::ExclEq,
@@ -1058,21 +1086,6 @@ impl Lexer<'_> {
             }
             (Ok(()), Err(msg)) | (Err(msg), Ok(_)) => self.error(msg),
         }
-    }
-
-    fn string(&mut self) -> SyntaxKind {
-        let mut escaped = false;
-        self.s.eat_until(|c| {
-            let stop = c == '"' && !escaped;
-            escaped = c == '\\' && !escaped;
-            stop
-        });
-
-        if !self.s.eat_if('"') {
-            return self.error("unclosed string");
-        }
-
-        SyntaxKind::Str
     }
 }
 

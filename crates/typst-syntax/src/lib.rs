@@ -53,7 +53,8 @@ pub enum SyntaxMode {
     Code,
 }
 
-/// A mode of parsing/lexing a portion of Typst code.
+/// A mode of parsing/lexing a portion of Typst code. Also useful for lexical
+/// analysis or IDE features.
 #[derive(Debug, Copy, Clone, Eq, PartialEq, Hash)]
 pub enum ParseMode {
     /// Text and markup, as in the top level.
@@ -62,6 +63,12 @@ pub enum ParseMode {
     Math,
     /// Keywords, literals and operators, as after hashes.
     Code,
+    /// String content and escapes, as in string literals.
+    String,
+    /// Raw text or a language tag, either inline or a block.
+    ///
+    /// Uniquely, raw text never recurses into another [`ParseMode`].
+    Raw,
 }
 
 impl From<SyntaxMode> for ParseMode {
@@ -82,6 +89,8 @@ impl TryFrom<ParseMode> for SyntaxMode {
             ParseMode::Markup => Ok(Self::Markup),
             ParseMode::Math => Ok(Self::Math),
             ParseMode::Code => Ok(Self::Code),
+            ParseMode::String => Err(()),
+            ParseMode::Raw => Err(()),
         }
     }
 }

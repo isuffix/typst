@@ -223,6 +223,32 @@ fn reference(p: &mut Parser) {
     p.wrap(m, SyntaxKind::Ref);
 }
 
+/// Parses a string literal: `"Hello #foo"`.
+fn string_literal(p: &mut Parser) {
+    let m = p.marker();
+    p.enter_modes(ParseMode::String, AtNewline::Continue, |p| {
+        p.assert(SyntaxKind::StrQuote);
+        string_parts(p);
+        if !p.expect_closing_string_quote(m) {
+            assert!(p.at(SyntaxKind::End));
+        }
+    });
+    p.wrap(m, SyntaxKind::Str);
+}
+
+/// Parses a sequence of string parts.
+fn string_parts(p: &mut Parser) {
+    // TODO: Add a test for parsing depth.
+    while p.at_set(set::STR_CONTENT) {
+        match p.current() {
+            SyntaxKind::StrText => p.eat(),
+            SyntaxKind::StrEscape => p.eat(),
+            SyntaxKind::Hash => embedded_code_expr(p),
+            _ => unreachable!(),
+        }
+    }
+}
+
 /// Parses a mathematical equation: `$x$`, `$ x^2 $`.
 fn equation(p: &mut Parser) {
     let m = p.marker();
@@ -276,6 +302,10 @@ fn math_expr_prec(p: &mut Parser, min_prec: u8, stop_set: SyntaxSet) {
     let mut continuable = false;
     match p.current() {
         SyntaxKind::Hash => embedded_code_expr(p),
+        SyntaxKind::StrQuote => {
+            continuable = true;
+            string_literal(p);
+        }
 
         // The lexer manages creating full MathFieldAccess nodes if needed.
         SyntaxKind::MathIdent | SyntaxKind::MathFieldAccess => {
@@ -308,10 +338,7 @@ fn math_expr_prec(p: &mut Parser, min_prec: u8, stop_set: SyntaxSet) {
         | SyntaxKind::MathNumber
         | SyntaxKind::MathShorthand => p.eat(),
 
-        SyntaxKind::MathLetter
-        | SyntaxKind::MathPrimes
-        | SyntaxKind::Escape
-        | SyntaxKind::Str => {
+        SyntaxKind::MathLetter | SyntaxKind::MathPrimes | SyntaxKind::Escape => {
             continuable = true;
             p.eat();
         }
@@ -690,6 +717,7 @@ fn code_primary(p: &mut Parser, atomic: bool) {
             }
         }
 
+        SyntaxKind::StrQuote => string_literal(p),
         SyntaxKind::LeftBrace => code_block(p),
         SyntaxKind::LeftBracket => content_block(p),
         SyntaxKind::LeftParen => expr_with_paren(p, atomic),
@@ -715,7 +743,6 @@ fn code_primary(p: &mut Parser, atomic: bool) {
         | SyntaxKind::Float
         | SyntaxKind::Bool
         | SyntaxKind::Numeric
-        | SyntaxKind::Str
         | SyntaxKind::Label => p.eat(),
 
         // Consume erroneous tokens for things like `#12p`, `#]`, or `#"abc\"`.
@@ -927,7 +954,12 @@ fn import_items(p: &mut Parser) {
     while !p.current().is_terminator() {
         let item_marker = p.marker();
         if !p.eat_if(SyntaxKind::Ident) {
-            p.unexpected();
+            if p.current() == SyntaxKind::StrQuote {
+                string_literal(p);
+                p.wrap_error(item_marker, "unexpected string");
+            } else {
+                p.unexpected();
+            }
         }
 
         // Nested import path: `a.b.c`
@@ -1991,6 +2023,19 @@ impl Parser<'_> {
         let at = self.eat_if(kind);
         if !at {
             self.nodes[open.0].convert_to_error("unclosed delimiter");
+        }
+        at
+    }
+
+    /// Consume the given closing `StrQuote` or produce an error for the
+    /// matching opening delimiter at `open`. This is distinct from
+    /// `expect_closing_delimiter` because it uses the entire span instead
+    /// of just the opening delimiter.
+    #[track_caller]
+    fn expect_closing_string_quote(&mut self, open: Marker) -> bool {
+        let at = self.eat_if(SyntaxKind::StrQuote);
+        if !at {
+            self.wrap_error(open, "unclosed string");
         }
         at
     }

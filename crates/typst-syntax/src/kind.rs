@@ -256,6 +256,12 @@ pub enum SyntaxKind {
     Numeric,
     /// A quoted string: `"..."`.
     Str,
+    /// Plain string text without escapes or interpolations.
+    StrText,
+    /// An escape sequence: `\n`, `\r`, `\u{1F5FA}`.
+    StrEscape,
+    /// The delimiter of quoted string: `"`.
+    StrQuote,
     /// A code block: `{ let x = 1; x + 2 }`.
     CodeBlock,
     /// A content block: `[*Hi* there!]`.
@@ -323,7 +329,7 @@ pub enum SyntaxKind {
 }
 
 impl SyntaxKind {
-    /// Is this a bracket, brace, or parenthesis?
+    /// Is this a bracket, brace, parenthesis, or double quote?
     pub fn is_grouping(self) -> bool {
         matches!(
             self,
@@ -333,6 +339,7 @@ impl SyntaxKind {
                 | Self::RightBracket
                 | Self::RightBrace
                 | Self::RightParen
+                | Self::StrQuote
         )
     }
 
@@ -396,7 +403,11 @@ impl SyntaxKind {
     pub fn is_text_like(self) -> bool {
         matches!(
             self,
-            Self::Text | Self::MathLetter | Self::MathSymbol | Self::MathNumber
+            Self::Text
+                | Self::StrText
+                | Self::MathLetter
+                | Self::MathSymbol
+                | Self::MathNumber
         )
     }
 
@@ -532,6 +543,9 @@ impl SyntaxKind {
             Self::Float => "float",
             Self::Numeric => "numeric value",
             Self::Str => "string",
+            Self::StrText => "string",
+            Self::StrEscape => "string",
+            Self::StrQuote => "double quote",
             Self::CodeBlock => "code block",
             Self::ContentBlock => "content block",
             Self::Parenthesized => "group",
@@ -587,6 +601,9 @@ pub(crate) enum ModeAfter {
     /// Dollar signs in an equation. After the opening dollar sign is math mode,
     /// after the closing dollar sign is the same as the parent `Equation`.
     Dollar,
+    /// Quotes in a string. After the opening quote is string mode, after the
+    /// closing quote is the same as the parent `String`.
+    Quote,
     /// Spaces are usually only based on their parent, but an edge case with
     /// `Equation` requires special handling.
     ///
@@ -611,7 +628,7 @@ impl SyntaxKind {
     /// The high-level interface for this is [`crate::LinkedNode::mode_after`].
     pub(crate) fn mode_after(self) -> ModeAfter {
         use ModeAfter::*;
-        use ParseMode::{Code, Markup, Math};
+        use ParseMode::{Code, Markup, Math, Raw, String};
 
         // For the kinds which are not `Known`, the possible modes are listed in
         // a comment with the parent kinds that can cause that mode, although
@@ -638,10 +655,10 @@ impl SyntaxKind {
             Self::SmartQuote => Known(Markup),
             Self::Strong => Known(Markup),
             Self::Emph => Known(Markup),
-            Self::Raw => Embeddable,    // code/markup: expr
-            Self::RawLang => None,      // none
-            Self::RawDelim => RawDelim, // none: opening backticks | code/markup: Raw
-            Self::RawTrimmed => None,   // none
+            Self::Raw => Embeddable,        // code/markup: expr
+            Self::RawLang => Known(Raw),    // none
+            Self::RawDelim => RawDelim,     // none: opening backticks | code/markup: Raw
+            Self::RawTrimmed => Known(Raw), // none
             Self::Link => Known(Markup),
             Self::Label => Embeddable, // code/markup: expr
             Self::Ref => Known(Markup),
@@ -736,6 +753,9 @@ impl SyntaxKind {
             Self::Float => Known(Code),
             Self::Numeric => Known(Code),
             Self::Str => Embeddable, // code/math: expr
+            Self::StrText => Known(String),
+            Self::StrEscape => Known(String),
+            Self::StrQuote => Quote,
             Self::CodeBlock => Known(Code),
             Self::ContentBlock => Embeddable, // code: expr | markup: Ref
             Self::Parenthesized => Known(Code),
@@ -794,7 +814,7 @@ mod test {
 
     #[test]
     fn test_mode_after() {
-        use ParseMode::{Code, Markup, Math};
+        use ParseMode::{Code, Markup, Math, Raw, String};
 
         // Trivia
         test_mode("#! typ", [0, 1, 2, 3], None);
@@ -827,7 +847,7 @@ mod test {
         test_mode("#{x;1}", [0, 1, 2, 3, 4], Some(Code));
         test_mode("#(x)", [1, 2, 3], Some(Code));
         test_mode("#(1,2,)", [1, 2, 3, 5, 6], Some(Code));
-        test_mode("#(a:1,\"b\":2)", [1, 2, 3, 4, 5, 6, 7, 8, 9, 11], Some(Code));
+        test_mode("#(a:1,\"b\":2)", [1, 2, 3, 4, 5, 9, 11], Some(Code));
         test_mode("#{-x}", [2], Some(Code));
         test_mode("#{a / b}", [4], Some(Code));
         test_mode("#a.b", [1, 2, 3], Some(Code));
@@ -843,11 +863,18 @@ mod test {
         test_mode("#while true {break;continue;}", [1, 13, 19], Some(Code));
         test_mode("#for a in b {}", [1, 7], Some(Code));
         test_mode("#if true {} else {}", [1, 12], Some(Code));
-        test_mode("#import \"lib.typ\" : a, b as d, e.f", [2, 8, 21, 25, 32], Some(Code));
+        test_mode("#import \"lib.typ\" : a, b as d, e.f", [2, 21, 25, 32], Some(Code));
         test_mode("#include \"lib.typ\"", [1], Some(Code));
         test_mode("#let f() = { return 1 }", [13], Some(Code));
         test_mode("#{(x, _, ..y) = (1, 2, ..z)}", [2, 14], Some(Code));
         test_mode("= #1.1", [2, 3], Some(Code));
+
+        // Strings and Embedded Code
+        test_mode("#\"\"", [1], Some(String)); // Opening quote is string
+        test_mode("#\"\"", [2], Some(Code)); // Closing quote is parent
+        test_mode("#\"a b\"", [1, 2, 3, 4], Some(String));
+        test_mode("#\"#x\"", [3], Some(String)); // After interpolation string
+        test_mode("#\"#x;\"", [4], Some(String)); // After semicolon is string
 
         // Math
         test_mode("$$", [0], Some(Math)); // Opening dollar is math
@@ -870,15 +897,15 @@ mod test {
         test_mode("$arrow.r$", [6], Some(Math));
 
         // Raw text
-        test_mode("`r`", [0, 1], None);
+        test_mode("`r`", [0, 1], Some(Raw));
         test_mode("`r`", [2], Some(Markup));
-        test_mode("` \n r\n `", [1, 2, 3, 4, 5, 6], None);
-        test_mode("#`r`", [1, 2], None);
+        test_mode("` \n r\n `", [1, 2, 3, 4, 5, 6], Some(Raw));
+        test_mode("#`r`", [1, 2], Some(Raw));
         test_mode("#`r`", [3], Some(Code));
         test_mode("```l r\n```", [7], Some(Markup));
-        test_mode("```l r\n```", [0, 3, 4, 5, 6], None);
+        test_mode("```l r\n```", [0, 3, 4, 5, 6], Some(Raw));
         test_mode("#```l r\n```", [8], Some(Code));
-        test_mode("#```l r\n```", [1, 4, 5, 6, 7], None);
+        test_mode("#```l r\n```", [1, 4, 5, 6, 7], Some(Raw));
 
         // Edge cases with embedded code expressions
         test_mode("#<l>", [1, 2, 3], Some(Code));

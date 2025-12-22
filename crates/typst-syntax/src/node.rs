@@ -1080,14 +1080,19 @@ impl<'a> LinkedNode<'a> {
     pub fn mode_after(&self) -> Option<ParseMode> {
         match self.kind().mode_after() {
             ModeAfter::Known(mode) => Some(mode),
-            // Comments and the bodies of raw text have no mode.
+            // Comments have no mode.
             ModeAfter::None => None,
-            ModeAfter::Text if self.parent_kind() == Some(SyntaxKind::Raw) => None,
-            ModeAfter::RawDelim if self.index == 0 => None,
+            // Text under raw is raw.
+            ModeAfter::Text if self.parent_kind() == Some(SyntaxKind::Raw) => {
+                Some(ParseMode::Raw)
+            }
+            ModeAfter::RawDelim if self.index == 0 => Some(ParseMode::Raw),
             // Text not under raw is always markup.
             ModeAfter::Text => Some(ParseMode::Markup),
             // An opening dollar sign starts math mode.
             ModeAfter::Dollar if self.index == 0 => Some(ParseMode::Math),
+            // An opening quote starts string mode.
+            ModeAfter::Quote if self.index == 0 => Some(ParseMode::String),
             // Spaces at the left/right of an equation are still in math mode.
             ModeAfter::Space if self.parent_kind() == Some(SyntaxKind::Equation) => {
                 Some(ParseMode::Math)
@@ -1105,6 +1110,7 @@ impl<'a> LinkedNode<'a> {
             | ModeAfter::RawDelim
             | ModeAfter::Space
             | ModeAfter::Dollar
+            | ModeAfter::Quote
             | ModeAfter::Embeddable => self.parent_mode(),
         }
     }
