@@ -613,7 +613,7 @@ fn code_expr_prec(p: &mut Parser, atomic: bool, min_prec: u8) {
         }
 
         let at_field_or_method = p.directly_at(SyntaxKind::Dot)
-            && p.lexer.clone().next().0 == SyntaxKind::Ident;
+            && p.lexer.clone().next(p.mode).0 == SyntaxKind::Ident;
 
         if atomic && !at_field_or_method {
             break;
@@ -1484,6 +1484,9 @@ struct Parser<'s> {
     /// of tokens and determines their [`SyntaxKind`]. Contains the [`SyntaxMode`]
     /// defining our current Typst mode.
     lexer: Lexer<'s>,
+    /// The mode the lexer is in. This determines which kinds of tokens it
+    /// produces.
+    mode: ParseMode,
     /// The newline mode: whether to insert a temporary end at newlines.
     nl_mode: AtNewline,
     /// The current token under inspection, not yet present in `nodes`. This
@@ -1599,14 +1602,15 @@ impl IndexMut<Marker> for Parser<'_> {
 impl<'s> Parser<'s> {
     /// Create a new parser starting from the given text offset and syntax mode.
     fn new(text: &'s str, offset: usize, mode: ParseMode) -> Self {
-        let mut lexer = Lexer::new(text, mode);
+        let mut lexer = Lexer::new(text);
         lexer.jump(offset);
         let nl_mode = AtNewline::Continue;
         let mut nodes = vec![];
-        let token = Self::lex(&mut nodes, &mut lexer, nl_mode);
+        let token = Self::lex(&mut nodes, &mut lexer, mode, nl_mode);
         Self {
             text,
             lexer,
+            mode,
             nl_mode,
             token,
             balanced: true,
@@ -1749,7 +1753,7 @@ impl<'s> Parser<'s> {
     /// the lexer forward to prepare a new token.
     fn eat(&mut self) {
         self.nodes.push(std::mem::take(&mut self.token.node));
-        self.token = Self::lex(&mut self.nodes, &mut self.lexer, self.nl_mode);
+        self.token = Self::lex(&mut self.nodes, &mut self.lexer, self.mode, self.nl_mode);
     }
 
     /// Detach the parsed trivia nodes from this token (but not newline info) so
@@ -1794,14 +1798,15 @@ impl<'s> Parser<'s> {
         stop: AtNewline,
         func: impl FnOnce(&mut Parser<'s>),
     ) {
-        let previous = self.lexer.mode();
-        self.lexer.set_mode(mode);
+        let previous = self.mode;
+        self.mode = mode;
         self.with_nl_mode(stop, func);
         if mode != previous {
-            self.lexer.set_mode(previous);
+            self.mode = previous;
             self.lexer.jump(self.token.prev_end);
             self.nodes.truncate(self.nodes.len() - self.token.n_trivia);
-            self.token = Self::lex(&mut self.nodes, &mut self.lexer, self.nl_mode);
+            self.token =
+                Self::lex(&mut self.nodes, &mut self.lexer, self.mode, self.nl_mode);
         }
     }
 
@@ -1832,10 +1837,15 @@ impl<'s> Parser<'s> {
     ///
     /// This is not a method on `self` because we need a valid token before we
     /// can initialize the parser.
-    fn lex(nodes: &mut Vec<SyntaxNode>, lexer: &mut Lexer, nl_mode: AtNewline) -> Token {
+    fn lex(
+        nodes: &mut Vec<SyntaxNode>,
+        lexer: &mut Lexer,
+        mode: ParseMode,
+        nl_mode: AtNewline,
+    ) -> Token {
         let prev_end = lexer.cursor();
         let mut start = prev_end;
-        let (mut kind, mut node) = lexer.next();
+        let (mut kind, mut node) = lexer.next(mode);
         let mut n_trivia = 0;
         let mut space_with_newline = false;
         let mut parbreak = false;
@@ -1846,11 +1856,11 @@ impl<'s> Parser<'s> {
             n_trivia += 1;
             nodes.push(node);
             start = lexer.cursor();
-            (kind, node) = lexer.next();
+            (kind, node) = lexer.next(mode);
         }
 
         let newline = if space_with_newline || parbreak {
-            let column = (lexer.mode() == ParseMode::Markup).then(|| lexer.column(start));
+            let column = (mode == ParseMode::Markup).then(|| lexer.column(start));
             let newline = Newline { column, parbreak };
             if nl_mode.stop_at(newline, kind) {
                 // Insert a temporary `SyntaxKind::End` to halt the parser.
@@ -1897,7 +1907,7 @@ struct Checkpoint {
 #[derive(Clone)]
 struct PartialState {
     cursor: usize,
-    lex_mode: ParseMode,
+    mode: ParseMode,
     token: Token,
 }
 
@@ -1940,7 +1950,7 @@ impl Parser<'_> {
     /// Restore parts of the checkpoint excluding the nodes vector.
     fn restore_partial(&mut self, state: PartialState) {
         self.lexer.jump(state.cursor);
-        self.lexer.set_mode(state.lex_mode);
+        self.mode = state.mode;
         self.token = state.token;
     }
 
@@ -1949,7 +1959,7 @@ impl Parser<'_> {
         let node_len = self.nodes.len();
         let state = PartialState {
             cursor: self.lexer.cursor(),
-            lex_mode: self.lexer.mode(),
+            mode: self.mode,
             token: self.token.clone(),
         };
         Checkpoint { node_len, state }

@@ -16,9 +16,6 @@ use crate::{ParseMode, SyntaxKind, SyntaxNode};
 pub(super) struct Lexer<'s> {
     /// The scanner: contains the underlying string and location as a "cursor".
     s: Scanner<'s>,
-    /// The mode the lexer is in. This determines which kinds of tokens it
-    /// produces.
-    mode: ParseMode,
     /// An error plus hints for the current token being produced. This is always
     /// `None` between calls to [`Lexer::next`].
     error: Option<(EcoString, EcoVec<EcoString>)>,
@@ -26,18 +23,8 @@ pub(super) struct Lexer<'s> {
 
 impl<'s> Lexer<'s> {
     /// Create a new lexer with the given mode.
-    pub fn new(text: &'s str, mode: ParseMode) -> Self {
-        Self { s: Scanner::new(text), mode, error: None }
-    }
-
-    /// Get the current lexing mode.
-    pub fn mode(&self) -> ParseMode {
-        self.mode
-    }
-
-    /// Change the lexing mode.
-    pub fn set_mode(&mut self, mode: ParseMode) {
-        self.mode = mode;
+    pub fn new(text: &'s str) -> Self {
+        Self { s: Scanner::new(text), error: None }
     }
 
     /// The index in the string at which the last token ends and next token
@@ -79,12 +66,12 @@ impl Lexer<'_> {
 impl Lexer<'_> {
     /// Return the next token in our text. Returns both the [`SyntaxNode`]
     /// and the raw [`SyntaxKind`] to make it more ergonomic to check the kind
-    pub fn next(&mut self) -> (SyntaxKind, SyntaxNode) {
+    pub fn next(&mut self, mode: ParseMode) -> (SyntaxKind, SyntaxNode) {
         debug_assert!(self.error.is_none());
         let start = self.s.cursor();
 
         let kind = match self.s.eat() {
-            Some(c) if is_space(c, self.mode) => self.whitespace(start, c),
+            Some(c) if is_space(c, mode) => self.whitespace(mode, start, c),
             Some('#') if start == 0 && self.s.eat_if('!') => self.shebang(),
             Some('/') if self.s.eat_if('/') => self.line_comment(),
             Some('/') if self.s.eat_if('*') => self.block_comment(),
@@ -96,8 +83,8 @@ impl Lexer<'_> {
                 );
                 error
             }
-            Some('`') if self.mode != ParseMode::Math => return self.raw(),
-            Some(c) => match self.mode {
+            Some('`') if mode != ParseMode::Math => return self.raw(),
+            Some(c) => match mode {
                 ParseMode::Markup => self.markup(start, c),
                 ParseMode::Math => match self.math(start, c) {
                     (kind, None) => kind,
@@ -118,15 +105,15 @@ impl Lexer<'_> {
     }
 
     /// Eat whitespace characters greedily.
-    fn whitespace(&mut self, start: usize, c: char) -> SyntaxKind {
-        let more = self.s.eat_while(|c| is_space(c, self.mode));
+    fn whitespace(&mut self, mode: ParseMode, start: usize, c: char) -> SyntaxKind {
+        let more = self.s.eat_while(|c| is_space(c, mode));
         let newlines = match c {
             // Optimize eating a single space.
             ' ' if more.is_empty() => 0,
             _ => count_newlines(self.s.from(start)),
         };
 
-        if self.mode == ParseMode::Markup && newlines >= 2 {
+        if mode == ParseMode::Markup && newlines >= 2 {
             SyntaxKind::Parbreak
         } else if newlines > 0 {
             SyntaxKind::SpaceWithNewline
