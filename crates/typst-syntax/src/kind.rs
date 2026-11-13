@@ -595,15 +595,6 @@ pub(crate) enum ModeAfter {
     None,
     /// Text under `Raw` is `None`, otherwise it is markup.
     Text,
-    /// After the opening raw delimiter is `None`, but after the closing one is
-    /// the same as the parent `Raw`.
-    RawDelim,
-    /// Dollar signs in an equation. After the opening dollar sign is math mode,
-    /// after the closing dollar sign is the same as the parent `Equation`.
-    Dollar,
-    /// Quotes in a string. After the opening quote is string mode, after the
-    /// closing quote is the same as the parent `String`.
-    Quote,
     /// Spaces are usually only based on their parent, but an edge case with
     /// `Equation` requires special handling.
     ///
@@ -619,6 +610,18 @@ pub(crate) enum ModeAfter {
     /// - Markup in `<label>`
     /// - Code in `#<label>`
     Embeddable,
+    /// A symmetric delimiter that uses the same character(s) on both sides of
+    /// its grouping. After an opening delimiter is the stored mode, and after a
+    /// closing delimiter, the mode is based on the parent.
+    ///
+    /// The caller will need to determine whether this is an opening delimiter
+    /// or a closing delimiter.
+    ///
+    /// These currently include:
+    /// - double quotes for strings,
+    /// - dollar signs for math,
+    /// - or a group of backticks for raw text.
+    SymmetricDelim(ParseMode),
 }
 
 impl SyntaxKind {
@@ -655,10 +658,10 @@ impl SyntaxKind {
             Self::SmartQuote => Known(Markup),
             Self::Strong => Known(Markup),
             Self::Emph => Known(Markup),
-            Self::Raw => Embeddable,        // code/markup: expr
-            Self::RawLang => Known(Raw),    // none
-            Self::RawDelim => RawDelim,     // none: opening backticks | code/markup: Raw
-            Self::RawTrimmed => Known(Raw), // none
+            Self::Raw => Embeddable, // code/markup: expr
+            Self::RawLang => Known(Raw),
+            Self::RawDelim => SymmetricDelim(Raw),
+            Self::RawTrimmed => Known(Raw),
             Self::Link => Known(Markup),
             Self::Label => Embeddable, // code/markup: expr
             Self::Ref => Known(Markup),
@@ -703,7 +706,7 @@ impl SyntaxKind {
             Self::Colon => Parent,        // code: part | math: Named | markup: TermItem
             Self::Star => Parent,         // code: Binary/ModuleImport | markup: Strong
             Self::Underscore => Parent,   // code: part | math: MathAttach | markup: Emph
-            Self::Dollar => Dollar,       // code/markup: Equation | math: opening dollar
+            Self::Dollar => SymmetricDelim(Math),
             Self::Plus => Known(Code),
             Self::Minus => Known(Code),
             Self::Slash => Parent, // code: Binary | math: MathFrac
@@ -755,7 +758,7 @@ impl SyntaxKind {
             Self::Str => Embeddable, // code/math: expr
             Self::StrText => Known(String),
             Self::StrEscape => Known(String),
-            Self::StrQuote => Quote,
+            Self::StrQuote => SymmetricDelim(String),
             Self::CodeBlock => Known(Code),
             Self::ContentBlock => Embeddable, // code: expr | markup: Ref
             Self::Parenthesized => Known(Code),

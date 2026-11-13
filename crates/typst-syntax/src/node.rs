@@ -1086,13 +1086,8 @@ impl<'a> LinkedNode<'a> {
             ModeAfter::Text if self.parent_kind() == Some(SyntaxKind::Raw) => {
                 Some(ParseMode::Raw)
             }
-            ModeAfter::RawDelim if self.index == 0 => Some(ParseMode::Raw),
             // Text not under raw is always markup.
             ModeAfter::Text => Some(ParseMode::Markup),
-            // An opening dollar sign starts math mode.
-            ModeAfter::Dollar if self.index == 0 => Some(ParseMode::Math),
-            // An opening quote starts string mode.
-            ModeAfter::Quote if self.index == 0 => Some(ParseMode::String),
             // Spaces at the left/right of an equation are still in math mode.
             ModeAfter::Space if self.parent_kind() == Some(SyntaxKind::Equation) => {
                 Some(ParseMode::Math)
@@ -1105,13 +1100,17 @@ impl<'a> LinkedNode<'a> {
             {
                 Some(ParseMode::Code)
             }
+            // Symmetric delimiters at the start of a grouping are opening
+            // delimiters and produce the known mode. Otherwise, they are
+            // closing delimiters and use their parent's mode.
+            ModeAfter::SymmetricDelim(mode_after_open) if self.index == 0 => {
+                Some(mode_after_open)
+            }
             // Otherwise, we're simply based on our parent's mode.
             ModeAfter::Parent
-            | ModeAfter::RawDelim
             | ModeAfter::Space
-            | ModeAfter::Dollar
-            | ModeAfter::Quote
-            | ModeAfter::Embeddable => self.parent_mode(),
+            | ModeAfter::Embeddable
+            | ModeAfter::SymmetricDelim(_) => self.parent_mode(),
         }
     }
 
